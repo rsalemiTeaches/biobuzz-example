@@ -6,46 +6,62 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 /**
  * BumbleBotTeleop
  * ===============
- * Short companion TeleOp OpMode included so students can compare TeleOp and Autonomous side-by-side.
- *
- * Notice how simple TeleOp is when the control laws live inside {@link BumbleBotSimulinkTeleop}:
- *   - TeleOp copies the physical human gamepads (gamepad1, gamepad2) into VirtualGamepads
- *     and calls {@code simulink.step(driverPad, operatorPad)}.
- *   - Autonomous ({@link BumbleBotRedTwoTipAuto}) computes virtual stick/button values from
- *     the HuskyLens, IMU, and encoders, and calls THE EXACT SAME {@code simulink.step(...)}!
+ * Start here! Compares directly with {@link BumbleBotSimpleAuto} to show how TeleOp and Autonomous
+ * run the exact same fixed-step {@code BumbleBotSimulinkTeleop.step(u, y)} controller at 50 Hz.
  */
 @TeleOp(name = "BumbleBot: Simulink TeleOp", group = "BIOBUZZ Example")
 public class BumbleBotTeleop extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        BumbleBotSimulinkTeleop simulink = new BumbleBotSimulinkTeleop();
-        VirtualGamepad driverPad = new VirtualGamepad();
-        VirtualGamepad operatorPad = new VirtualGamepad();
+        BumbleBotHardware hardware        = new BumbleBotHardware();
+        BumbleBotSimulinkTeleop simulink  = new BumbleBotSimulinkTeleop();
+        FixedStepPacer pacer              = new FixedStepPacer();
+        VirtualGamepad driverPad          = new VirtualGamepad();
+        VirtualGamepad operatorPad        = new VirtualGamepad();
+        BumbleBotSimulinkTeleop.ExtU u    = new BumbleBotSimulinkTeleop.ExtU();
+        BumbleBotSimulinkTeleop.ExtY y    = new BumbleBotSimulinkTeleop.ExtY();
 
-        simulink.init(hardwareMap);
-        telemetry.addLine("BumbleBot Simulink TeleOp Initialized.");
-        telemetry.addLine("GP1: Mecanum Drive | LB = Slow Mode");
+        hardware.init(hardwareMap);
+        simulink.initialize();
+
+        telemetry.addLine("BumbleBot Simulink TeleOp Ready (50 Hz Fixed-Step).");
+        telemetry.addData("IMU Status", hardware.isImuOnline() ? "ONLINE" : "FAILED (Check Hub Orientation)");
+        telemetry.addLine("GP1: Mecanum Drive | LB = 50% Precision Mode");
         telemetry.addLine("GP2: RB/LB = Intake In/Out | RT = Shooter Power | A = Fire");
         telemetry.update();
 
         waitForStart();
+        pacer.reset();
 
-        while (opModeIsActive()) {
-            driverPad.copyFromPhysicalGamepad(gamepad1);
-            operatorPad.copyFromPhysicalGamepad(gamepad2);
+        try {
+            while (opModeIsActive()) {
+                // 1. SENSE: Bulk-read hub sensors + copy physical gamepads
+                hardware.readSensors();
+                BumbleBotHardware.copyGamepad(gamepad1, driverPad);
+                BumbleBotHardware.copyGamepad(gamepad2, operatorPad);
+                u.setFromGamepads(driverPad, operatorPad, hardware.getShooterVelocityTps(), true);
 
-            simulink.step(driverPad, operatorPad);
+                // 2. COMPUTE: Run one 20 ms Simulink control step
+                simulink.step(u, y);
 
-            telemetry.addData("Heading (deg)", "%.1f", simulink.getHeadingDeg());
-            telemetry.addData("Shooter (TPS)", "%.0f / %.0f (Ready: %s)",
-                    simulink.getShooterVelocityTps(),
-                    simulink.getTargetShooterVelocityTps(),
-                    simulink.isShooterAtSpeed());
-            telemetry.update();
+                // 3. ACTUATE: Write motor powers and feeder servo
+                hardware.applyOutputs(y);
+
+                telemetry.addData("Heading (deg)", "%.1f", hardware.getHeadingDeg());
+                telemetry.addData("Shooter (TPS)", "%.0f / %.0f (Ready: %s)",
+                        hardware.getShooterVelocityTps(), y.targetShooterVelocityTps, y.shooterAtSpeed);
+                telemetry.addData("Work / Cycle (ms)", "%.1f / %.1f (Overruns: %d)",
+                        pacer.getLastWorkMs(), pacer.getLastCycleMs(), pacer.getOverrunCount());
+                telemetry.update();
+
+                // 4. PACE: Maintain deterministic Ts = 0.02 s step rate
+                pacer.waitForNextStep();
+            }
+        } finally {
+            // Rule G404: Stop all motors without issuing new post-match servo moves, and terminate Simulink
+            hardware.stopMotorsOnly();
+            simulink.terminate();
         }
-
-        // Rule G404: Robots must be motionless at the end of TELEOP.
-        simulink.stopAll();
     }
 }

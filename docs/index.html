@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BIOBUZZ Autonomous Handbook — BumbleBot (Simulink + HuskyLens)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">BumbleBot BIOBUZZ</div>
+    <div class="brand-sub">Simulink + HuskyLens + AI Agent Guide</div>
+
+    <div class="nav-group-label">1. Big Picture</div>
+    <nav>
+      <a href="#hook">The 60-Second Idea</a>
+      <a href="#simulink-bridge">Real MathWorks Simulink Bridge</a>
+    </nav>
+
+    <div class="nav-group-label">2. BIOBUZZ Field &amp; Rules</div>
+    <nav>
+      <a href="#field-map">Field Map &amp; 2-Tip Path</a>
+      <a href="#timeline">30-Second Match Timeline</a>
+      <a href="#rules">TU13 Rules &amp; Legality</a>
+    </nav>
+
+    <div class="nav-group-label">3. Code Walkthrough</div>
+    <nav>
+      <a href="#reading-order">Start-Here Reading Order</a>
+      <a href="#signs-constants">Signs &amp; Tunable Constants</a>
+    </nav>
+
+    <div class="nav-group-label">4. HuskyLens Vision</div>
+    <nav>
+      <a href="#huskylens-setup">SEN0305 Setup &amp; Training</a>
+      <a href="#huskylens-math">Aiming &amp; Power Curve</a>
+    </nav>
+
+    <div class="nav-group-label">5. Build Your Own w/ AI</div>
+    <nav>
+      <a href="#ai-workflow">No-Copy-Paste AI Workflow</a>
+      <a href="#spec-templates">Fillable Spec Templates</a>
+      <a href="#milestones">4 Incremental Milestones</a>
+      <a href="#ai-review">6-Point AI Code Review</a>
+    </nav>
+
+    <div class="nav-group-label">6. Pit &amp; Field</div>
+    <nav>
+      <a href="#troubleshooting">Troubleshooting &amp; Match Checklist</a>
+    </nav>
+  </aside>
+
+  <main class="content">
+    <header class="hero">
+      <div class="hero-badge">FTC BIOBUZZ (TU13) Proof of Concept</div>
+      <h1>Learn the Pattern — Then Build <em>Your</em> Auto with an AI Agent</h1>
+      <p>
+        <strong>BumbleBot</strong> is a fictional FTC robot with a mecanum drive, fixed shooter, HuskyLens
+        <code>SEN0305</code> vision camera, and a Simulink-style TeleOp controller. Because BumbleBot is fictional,
+        copy-pasting this code won't run your robot — instead, this guide teaches the architecture so you can
+        describe <strong>your</strong> real robot to an AI coding agent and generate clean, legal Autonomous code fast.
+      </p>
+    </header>
+
+    <!-- SECTION 1 -->
+    <section id="hook">
+      <h2>1. The 60-Second "Virtual Drive Team" Idea</h2>
+      <p>
+        In <strong>BIOBUZZ</strong>, robots score by collecting yellow <strong>POLLEN</strong> and launching them into
+        bi-stable <strong>HIVE CELLS</strong> until the HIVE tips (<code>+20 pts</code> per tip), then parking in the
+        <strong>LOADING ZONE</strong> (<code>+5 pts</code>). Most teams write motor control twice: once in TeleOp
+        and again from scratch in Autonomous.
+      </p>
+      <p>
+        BumbleBot flips that around. Both human drivers (<strong>TeleOp</strong>) and Autonomous (<strong>Virtual Drive Team</strong>)
+        feed stick, trigger, and button commands into the <strong>exact same 50 Hz Simulink controller</strong>
+        (<code>BumbleBotSimulinkTeleop.step(u, y)</code>). Fix a motor direction or flywheel gain once, and both
+        modes stay fixed forever.
+      </p>
+
+      <!-- INLINE SVG #1: ARCHITECTURE -->
+      <div class="diagram-box">
+        <svg viewBox="0 0 860 310" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Dual-Input Simulink ExtU ExtY and HAL Architecture">
+          <defs>
+            <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto">
+              <path d="M0,0 L8,3 L0,6 Z" fill="#0f4c81"/>
+            </marker>
+          </defs>
+          <rect x="10" y="10" width="840" height="290" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+
+          <!-- Left Inputs -->
+          <rect x="28" y="34" width="215" height="92" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+          <text x="135" y="58" text-anchor="middle" font-size="13" font-weight="700" fill="#1e3a8a">TeleOp (BumbleBotTeleop)</text>
+          <text x="135" y="78" text-anchor="middle" font-size="11.5" fill="#1e40af">Physical gamepad1 + gamepad2</text>
+          <text x="135" y="96" text-anchor="middle" font-size="11" fill="#334155">copied into VirtualGamepad</text>
+          <text x="135" y="114" text-anchor="middle" font-size="10.5" fill="#475569">Human drives + aims</text>
+
+          <rect x="28" y="162" width="215" height="114" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+          <text x="135" y="186" text-anchor="middle" font-size="13" font-weight="700" fill="#991b1b">Auto (Simple / TwoTipAuto)</text>
+          <text x="135" y="206" text-anchor="middle" font-size="11.5" fill="#7f1d1d">HuskyLens + IMU + Encoders</text>
+          <text x="135" y="224" text-anchor="middle" font-size="11" fill="#334155">BumbleBotAutoDriver writes</text>
+          <text x="135" y="242" text-anchor="middle" font-size="11" fill="#334155">VirtualGamepad sticks/buttons</text>
+          <text x="135" y="261" text-anchor="middle" font-size="10.5" fill="#991b1b">29.3 s hard cutoff (Rule G403)</text>
+
+          <!-- ExtU -->
+          <rect x="285" y="72" width="110" height="150" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+          <text x="340" y="98" text-anchor="middle" font-size="13" font-weight="700" fill="#0c4a6e">ExtU Bus</text>
+          <text x="340" y="120" text-anchor="middle" font-size="10.5" fill="#334155">GP1 Sticks/LB</text>
+          <text x="340" y="138" text-anchor="middle" font-size="10.5" fill="#334155">GP2 RB/LB/RT/A</text>
+          <text x="340" y="156" text-anchor="middle" font-size="10.5" fill="#334155">Flywheel TPS</text>
+          <text x="340" y="174" text-anchor="middle" font-size="10.5" fill="#334155">enable (bool)</text>
+          <text x="340" y="204" text-anchor="middle" font-size="10" font-weight="700" fill="#0369a1">SENSE STEP</text>
+
+          <!-- Simulink Step -->
+          <rect x="430" y="54" width="195" height="186" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/>
+          <text x="527" y="80" text-anchor="middle" font-size="13" font-weight="700" fill="#38bdf8">BumbleBotSimulinkTeleop</text>
+          <text x="527" y="99" text-anchor="middle" font-size="11" fill="#cbd5e1">Pure Java / JNI (Zero SDK I/O)</text>
+          <text x="527" y="124" text-anchor="middle" font-size="11" fill="#f8fafc">• Mecanum Mixing + Slow Mode</text>
+          <text x="527" y="144" text-anchor="middle" font-size="11" fill="#f8fafc">• Discrete Flywheel PI + FF</text>
+          <text x="527" y="164" text-anchor="middle" font-size="11" fill="#f8fafc">• Latched 11-Tick (0.22s) Lock</text>
+          <text x="527" y="190" text-anchor="middle" font-size="10.5" fill="#7dd3fc">initialize() / step(u,y) / terminate()</text>
+          <text x="527" y="218" text-anchor="middle" font-size="11" font-weight="700" fill="#fde047">FixedStepPacer: Ts = 0.02 s (50 Hz)</text>
+
+          <!-- HAL -->
+          <rect x="660" y="72" width="172" height="150" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+          <text x="746" y="98" text-anchor="middle" font-size="13" font-weight="700" fill="#14532d">ExtY → HAL</text>
+          <text x="746" y="118" text-anchor="middle" font-size="11" fill="#166534">BumbleBotHardware</text>
+          <text x="746" y="140" text-anchor="middle" font-size="10.5" fill="#334155">BulkCachingMode.MANUAL</text>
+          <text x="746" y="158" text-anchor="middle" font-size="10.5" fill="#334155">4x Drive + Intake + Shooter</text>
+          <text x="746" y="176" text-anchor="middle" font-size="10.5" fill="#334155">pollen_feeder Servo + IMU</text>
+          <text x="746" y="204" text-anchor="middle" font-size="10" font-weight="700" fill="#15803d">ACTUATE STEP</text>
+
+          <!-- Arrows -->
+          <line x1="243" y1="80" x2="282" y2="115" stroke="#0f4c81" stroke-width="2" marker-end="url(#arrow)"/>
+          <line x1="243" y1="215" x2="282" y2="175" stroke="#0f4c81" stroke-width="2" marker-end="url(#arrow)"/>
+          <line x1="395" y1="147" x2="427" y2="147" stroke="#0f4c81" stroke-width="2.2" marker-end="url(#arrow)"/>
+          <line x1="625" y1="147" x2="657" y2="147" stroke="#0f4c81" stroke-width="2.2" marker-end="url(#arrow)"/>
+          <path d="M 746 222 L 746 278 L 340 278 L 340 225" fill="none" stroke="#15803d" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+          <text x="540" y="292" text-anchor="middle" font-size="10.5" fill="#166534">1x Bulk Read per 20 ms Cycle (Encoders, Shooter TPS, IMU Yaw)</text>
+        </svg>
+        <div class="diagram-caption">Diagram 1 — Clean separation between hardware I/O (<code>BumbleBotHardware</code>) and the pure fixed-step controller (<code>BumbleBotSimulinkTeleop</code>).</div>
+      </div>
+
+      <h3 id="simulink-bridge">How Real MathWorks Simulink Connects to FTC Java</h3>
+      <p>
+        MathWorks does <strong>not</strong> ship an official FTC Control Hub target (the <em>Simulink Support Package for Android Devices</em> builds standalone Android apps, not OpModes inside <code>FtcRobotController</code>). Real teams bridge Simulink into FTC Java in one of two ways:
+      </p>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Workflow A: Embedded Coder C/C++ &rarr; JNI</h4>
+          <p>Export hardware-free C/C++ from Simulink (<code>ert.tlc</code>, Discrete Fixed-Step <code>Ts = 0.02 s</code>), compile with Android NDK / <code>CMakeLists.txt</code> into a <code>.so</code> library, load via <code>System.loadLibrary()</code>, and map Java <code>ExtU</code>/<code>ExtY</code> inside <code>step(u, y)</code>.</p>
+        </div>
+        <div class="card">
+          <h4>Workflow B: Offline MBD &rarr; Pure Java Port</h4>
+          <p>Build and tune your control laws and Stateflow logic in MATLAB/Simulink simulation, then port the verified discrete equations into a hardware-free Java class implementing <code>initialize()</code>, <code>step(ExtU, ExtY)</code>, and <code>terminate()</code> — testable on any JVM.</p>
+        </div>
+      </div>
+      <div class="callout danger">
+        <strong>Rule R704.D Warning — No Simulink External Mode at Competitions!</strong>
+        Do not run Simulink External Mode (live TCP/IP tuning or streaming over Wi-Fi) during FTC matches. Rule R704.D bans external logging/streaming services on the Robot Controller Wi-Fi network. Disable External Mode before competing.
+      </div>
+      <div class="callout good">
+        <strong>Don't Use Simulink on Your Team?</strong>
+        The exact same pattern works with a hand-written Java TeleOp subsystem class. Give any class a <code>step(ExtU, ExtY)</code> method and Autonomous can drive it like a virtual driver.
+      </div>
+    </section>
+
+    <!-- SECTION 2 -->
+    <section id="field-map">
+      <h2>2. BIOBUZZ Field Map, Path Geometry &amp; Timeline</h2>
+      <p>
+        On the <code>12 ft &times; 12 ft</code> (<code>144" &times; 144"</code>, <code>6 &times; 6</code> tiles) BIOBUZZ field,
+        Columns <strong>A, B, C</strong> belong to the <strong>Red Alliance</strong> during AUTO (Rule <strong>G402</strong>).
+        BumbleBot starts in the south half of <strong>Tile A2</strong> (clear of the <code>A2/A3</code> FLOWER per <strong>G304.D</strong>)
+        and executes a <strong>48-point Red 2-Tip + Park</strong> routine while staying strictly in Columns A &amp; B during transits.
+      </p>
+
+      <!-- INLINE SVG #2: FIELD MAP -->
+      <div class="diagram-box">
+        <svg viewBox="0 0 820 500" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BIOBUZZ 6x6 Field Map and Red 2-Tip Path">
+          <defs>
+            <marker id="arrRed" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+              <path d="M0,0 L7,3 L0,6 Z" fill="#b91c1c"/>
+            </marker>
+            <marker id="arrOrange" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+              <path d="M0,0 L7,3 L0,6 Z" fill="#c2410c"/>
+            </marker>
+            <marker id="arrPurple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+              <path d="M0,0 L7,3 L0,6 Z" fill="#7c3aed"/>
+            </marker>
+            <marker id="arrGreen" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+              <path d="M0,0 L7,3 L0,6 Z" fill="#15803d"/>
+            </marker>
+          </defs>
+
+          <!-- Field frame: 390x390 at x=60, y=35 (65px per 24" tile) -->
+          <rect x="60" y="35" width="390" height="390" fill="#e2e8f0" stroke="#0f172a" stroke-width="3"/>
+          <rect x="60" y="35" width="195" height="390" fill="#fef2f2" opacity="0.65"/>
+          <rect x="255" y="35" width="195" height="390" fill="#eff6ff" opacity="0.65"/>
+
+          <!-- 6x6 grid lines -->
+          <g stroke="#94a3b8" stroke-width="1">
+            <line x1="125" y1="35" x2="125" y2="425"/>
+            <line x1="190" y1="35" x2="190" y2="425"/>
+            <line x1="255" y1="35" x2="255" y2="425" stroke="#64748b" stroke-width="2" stroke-dasharray="6,4"/>
+            <line x1="320" y1="35" x2="320" y2="425"/>
+            <line x1="385" y1="35" x2="385" y2="425"/>
+            <line x1="60" y1="100" x2="450" y2="100"/>
+            <line x1="60" y1="165" x2="450" y2="165"/>
+            <line x1="60" y1="230" x2="450" y2="230"/>
+            <line x1="60" y1="295" x2="450" y2="295"/>
+            <line x1="60" y1="360" x2="450" y2="360"/>
+          </g>
+
+          <!-- Tile Labels -->
+          <g font-size="11" fill="#64748b" font-weight="600">
+            <text x="92" y="445" text-anchor="middle">A</text>
+            <text x="157" y="445" text-anchor="middle">B</text>
+            <text x="222" y="445" text-anchor="middle">C</text>
+            <text x="287" y="445" text-anchor="middle">D</text>
+            <text x="352" y="445" text-anchor="middle">E</text>
+            <text x="417" y="445" text-anchor="middle">F</text>
+            <text x="42" y="72" text-anchor="middle">6</text>
+            <text x="42" y="137" text-anchor="middle">5</text>
+            <text x="42" y="202" text-anchor="middle">4</text>
+            <text x="42" y="267" text-anchor="middle">3</text>
+            <text x="42" y="332" text-anchor="middle">2</text>
+            <text x="42" y="397" text-anchor="middle">1</text>
+          </g>
+          <text x="255" y="472" text-anchor="middle" font-size="12" font-weight="700" fill="#334155">AUDIENCE WALL (Y = 0") — Red Cols A-C | Blue Cols D-F (G402)</text>
+          <text x="255" y="22" text-anchor="middle" font-size="12" font-weight="700" fill="#334155">NORTH / FAR WALL (Y = 144")</text>
+
+          <!-- Loading Zones & Gardens (180 deg rotational symmetry) -->
+          <rect x="60" y="102" width="30" height="61" fill="#fecaca" stroke="#dc2626" stroke-width="2"/>
+          <text x="75" y="136" text-anchor="middle" font-size="8.5" font-weight="700" fill="#991b1b">LOAD</text>
+          <rect x="420" y="297" width="30" height="61" fill="#bfdbfe" stroke="#2563eb" stroke-width="2"/>
+          <text x="435" y="331" text-anchor="middle" font-size="8" font-weight="700" fill="#1e40af">F2</text>
+
+          <rect x="60" y="413" width="62" height="12" fill="#dc2626"/>
+          <text x="91" y="408" text-anchor="middle" font-size="8.5" font-weight="700" fill="#991b1b">A1 GARDEN (4)</text>
+          <rect x="388" y="35" width="62" height="12" fill="#2563eb"/>
+          <text x="419" y="57" text-anchor="middle" font-size="8" font-weight="700" fill="#1e40af">F6 GDN</text>
+
+          <!-- Flowers -->
+          <circle cx="66" cy="295" r="8" fill="#eab308" stroke="#713f12" stroke-width="1.5"/>
+          <text x="80" y="286" font-size="8.5" font-weight="700" fill="#854d0e">A2/A3 FLW</text>
+          <circle cx="190" cy="41" r="8" fill="#eab308" stroke="#713f12" stroke-width="1.5"/>
+          <text x="190" y="59" text-anchor="middle" font-size="8.5" font-weight="700" fill="#854d0e">B6/C6 FLOWER (4)</text>
+          <circle cx="444" cy="165" r="8" fill="#eab308" stroke="#713f12" stroke-width="1.5"/>
+          <circle cx="320" cy="419" r="8" fill="#eab308" stroke="#713f12" stroke-width="1.5"/>
+
+          <!-- HIVE CELLS -->
+          <rect x="196" y="172" width="54" height="54" rx="5" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+          <text x="223" y="195" text-anchor="middle" font-size="9.5" font-weight="700" fill="#991b1b">C4 CELL</text>
+          <text x="223" y="210" text-anchor="middle" font-size="8.5" fill="#991b1b">Tags 30-33</text>
+          <text x="223" y="222" text-anchor="middle" font-size="8" fill="#475569">Starts DOWN</text>
+
+          <rect x="196" y="236" width="54" height="54" rx="5" fill="#fca5a5" stroke="#b91c1c" stroke-width="2"/>
+          <text x="223" y="259" text-anchor="middle" font-size="9.5" font-weight="700" fill="#7f1d1d">C3 CELL</text>
+          <text x="223" y="274" text-anchor="middle" font-size="8.5" fill="#7f1d1d">Tags 34-37</text>
+          <text x="223" y="286" text-anchor="middle" font-size="8" fill="#7f1d1d">Starts UP (3N)</text>
+
+          <rect x="260" y="172" width="54" height="54" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+          <text x="287" y="198" text-anchor="middle" font-size="9" font-weight="700" fill="#1e40af">D4 (42-45)</text>
+          <rect x="260" y="236" width="54" height="54" rx="5" fill="#bfdbfe" stroke="#2563eb" stroke-width="1.5"/>
+          <text x="287" y="262" text-anchor="middle" font-size="9" font-weight="700" fill="#1e40af">D3 (38-41)</text>
+
+          <!-- G409 Spill Zone Warning -->
+          <rect x="192" y="294" width="60" height="32" rx="4" fill="none" stroke="#d97706" stroke-dasharray="3,3"/>
+          <text x="222" y="314" text-anchor="middle" font-size="8" font-weight="700" fill="#b45309">G409 Spill</text>
+
+          <!-- Start Robot in A2 South -->
+          <rect x="64" y="324" width="32" height="32" rx="4" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/>
+          <text x="80" y="344" text-anchor="middle" font-size="8.5" font-weight="700" fill="#ffffff">BOT</text>
+
+          <!-- Phase 1: A2 -> B2 & Aim C3 -->
+          <line x1="96" y1="340" x2="144" y2="340" stroke="#b91c1c" stroke-width="2.5" marker-end="url(#arrRed)"/>
+          <line x1="146" y1="336" x2="195" y2="286" stroke="#b91c1c" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrRed)"/>
+          <circle cx="122" cy="326" r="9" fill="#b91c1c"/><text x="122" y="330" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">1</text>
+
+          <!-- Phase 2: B2 -> South -> A1 Garden -> A4/B4 (40" from C4) & Aim C4 -->
+          <polyline points="146,343 146,396 92,396 114,205" fill="none" stroke="#c2410c" stroke-width="2.5" marker-end="url(#arrOrange)"/>
+          <line x1="118" y1="200" x2="194" y2="200" stroke="#c2410c" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrOrange)"/>
+          <circle cx="118" cy="396" r="9" fill="#c2410c"/><text x="118" y="400" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">2</text>
+
+          <!-- Phase 3: A4/B4 -> B6/C6 Flower -> B5 & Aim C4 -->
+          <polyline points="116,196 184,65 152,126" fill="none" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#arrPurple)"/>
+          <line x1="156" y1="129" x2="195" y2="173" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrPurple)"/>
+          <circle cx="164" cy="94" r="9" fill="#7c3aed"/><text x="164" y="98" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">3</text>
+
+          <!-- Phase 4: Strafe B5 -> A5 Loading Zone -->
+          <line x1="149" y1="128" x2="86" y2="128" stroke="#15803d" stroke-width="2.8" marker-end="url(#arrGreen)"/>
+          <circle cx="117" cy="116" r="9" fill="#15803d"/><text x="117" y="120" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">4</text>
+
+          <!-- Right-side Legend + Compass -->
+          <rect x="475" y="35" width="330" height="175" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="640" y="58" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">IMU Heading Compass</text>
+          <circle cx="560" cy="126" r="44" fill="#f8fafc" stroke="#94a3b8"/>
+          <line x1="560" y1="84" x2="560" y2="168" stroke="#64748b" stroke-width="1.5"/>
+          <line x1="518" y1="126" x2="602" y2="126" stroke="#64748b" stroke-width="1.5"/>
+          <text x="560" y="77" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f4c81">+90° (N)</text>
+          <text x="560" y="183" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f4c81">-90° (S)</text>
+          <text x="633" y="130" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f4c81">0° (E)</text>
+          <text x="498" y="130" text-anchor="middle" font-size="10" font-weight="700" fill="#0f4c81">±180°</text>
+          <text x="680" y="104" font-size="11" fill="#334155">• IMU + is CCW (Left)</text>
+          <text x="680" y="124" font-size="11" fill="#334155">• Stick RX + is CW (Right)</text>
+          <text x="680" y="144" font-size="11" fill="#334155">• Solid = Drive / Strafe</text>
+          <text x="680" y="164" font-size="11" fill="#334155">• Dashed = Shooter Aim</text>
+
+          <rect x="475" y="226" width="330" height="199" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="640" y="250" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">48-Point Scoring Breakdown</text>
+          <text x="495" y="276" font-size="11.5" fill="#b91c1c" font-weight="700">Phase 1 (LEAVE + Tip #1): +23 pts</text>
+          <text x="495" y="294" font-size="11" fill="#334155">Leave A2 wall (+3), fire 4 preloads into C3 (+20)</text>
+          <text x="495" y="320" font-size="11.5" fill="#c2410c" font-weight="700">Phase 2 (A1 Garden → A4/B4 → C4): Setup</text>
+          <text x="495" y="338" font-size="11" fill="#334155">Sweep 4 Garden balls, transit Col A-B, fire 4 into C4</text>
+          <text x="495" y="364" font-size="11.5" fill="#7c3aed" font-weight="700">Phase 3 (North Flower → Tip #2): +20 pts</text>
+          <text x="495" y="382" font-size="11" fill="#334155">Pull 3 from B6/C6 bottom, reverse B5, tip C4 (+20)</text>
+          <text x="495" y="408" font-size="11.5" fill="#15803d" font-weight="700">Phase 4 (Strafe Park A5): +5 pts</text>
+        </svg>
+        <div class="diagram-caption">Diagram 2 — BIOBUZZ 6&times;6 field geometry (180&deg; rotational symmetry), AprilTags (30–45), heading compass, and Red path.</div>
+      </div>
+
+      <h3 id="timeline">30-Second Match Timeline</h3>
+      <!-- INLINE SVG #3: TIMELINE -->
+      <div class="diagram-box">
+        <svg viewBox="0 0 820 124" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="30-Second Autonomous Timeline">
+          <rect x="20" y="28" width="135" height="36" fill="#fecaca" stroke="#b91c1c"/>
+          <text x="87" y="50" text-anchor="middle" font-size="11" font-weight="700" fill="#7f1d1d">1: LEAVE + Tip1 (~5s)</text>
+
+          <rect x="155" y="28" width="35" height="36" fill="#fef3c7" stroke="#b45309"/>
+          <text x="172" y="50" text-anchor="middle" font-size="9.5" font-weight="700" fill="#92400e">0.7s</text>
+
+          <rect x="190" y="28" width="275" height="36" fill="#ffedd5" stroke="#c2410c"/>
+          <text x="327" y="50" text-anchor="middle" font-size="11" font-weight="700" fill="#7c2d12">2: A1 Garden → A4/B4 → C4 (~11s)</text>
+
+          <rect x="465" y="28" width="215" height="36" fill="#ede9fe" stroke="#6d28d9"/>
+          <text x="572" y="50" text-anchor="middle" font-size="11" font-weight="700" fill="#4c1d95">3: B6/C6 Flower → Tip2 (~8s)</text>
+
+          <rect x="680" y="28" width="72" height="36" fill="#dcfce7" stroke="#15803d"/>
+          <text x="716" y="50" text-anchor="middle" font-size="10.5" font-weight="700" fill="#14532d">4: Park</text>
+
+          <rect x="752" y="28" width="48" height="36" fill="#0f172a" stroke="#ef4444" stroke-width="2"/>
+          <text x="776" y="50" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fca5a5">STOP</text>
+
+          <line x1="20" y1="84" x2="800" y2="84" stroke="#475569" stroke-width="1.5"/>
+          <text x="20" y="102" font-size="10.5" fill="#334155">0.0 s</text>
+          <text x="155" y="102" font-size="10.5" fill="#334155">5.0 s</text>
+          <text x="465" y="102" font-size="10.5" fill="#334155">16.7 s</text>
+          <text x="680" y="102" font-size="10.5" fill="#334155">24.7 s</text>
+          <text x="800" y="102" text-anchor="end" font-size="10.5" font-weight="700" fill="#dc2626">29.3 s (G403 Cutoff)</text>
+        </svg>
+        <div class="diagram-caption">Diagram 3 — Expected run time (~27 s) vs. safety timeout caps per leg and the <code>29.3 s</code> G403 hard stop.</div>
+      </div>
+
+      <h3 id="rules">BIOBUZZ TU13 Rules Built Into the Code</h3>
+      <table>
+        <thead>
+          <tr><th>Rule</th><th>Requirement</th><th>How BumbleBot Complies</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>G304 / G305</strong></td><td>Start in Red Cols A–C touching wall, clear of FLOWER/LOADING ZONE, 4 preloads, motionless after INIT; 30s DS timer enabled.</td><td>Starts in south <code>A2</code>, omits servo writes in <code>init()</code>, and prints a G305 DS-timer reminder during <code>opModeInInit()</code>.</td></tr>
+          <tr><td><strong>G402 / G409 / G417</strong></td><td>No opponent interference in Cols D–F; don't catch falling HIVE elements; only score into upward CELL.</td><td>Transits stay in Cols A–B; aborts firing if HuskyLens lost fresh lock; waits <code>0.70 s</code> after Tip #1.</td></tr>
+          <tr><td><strong>G407</strong></td><td>Maximum 4 scoring elements controlled simultaneously.</td><td>Intake is <code>false</code> on all transits/reverses; Garden/Flower legs only run if <code>y.feederPushActive</code> verified all 4 prior shots!</td></tr>
+          <tr><td><strong>G410 / G418</strong></td><td>No NECTAR in FLOWERS until 1:00 left; retrieve POLLEN only from FLOWER bottom.</td><td>Phase 3C pulls yellow POLLEN only from the bottom Retrieval Opening of <code>B6/C6</code>.</td></tr>
+          <tr><td><strong>G403 / G404</strong></td><td>Completely motionless between AUTO &amp; TELEOP and after TELEOP ends.</td><td>Hard <code>29.3 s</code> cutoff calls <code>stopMotorsOnly()</code> without re-spinning shooter or twitching servos.</td></tr>
+          <tr><td><strong>R503 / R701.C / R702</strong></td><td>&le;8 DC motors (2 hubs); HuskyLens allowed as non-programmable vision coprocessor.</td><td>6 motors use 1 Control Hub + 1 Expansion Hub; HuskyLens uses stock FTC SDK I2C driver.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- SECTION 3 -->
+    <section id="reading-order">
+      <h2>3. Guided Code Walkthrough</h2>
+      <p>Read the 9 Java files under <code>TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/</code> in this exact order — start with the two shortest OpModes so the pattern clicks in 2 minutes:</p>
+
+<pre><code>// The entire 50 Hz Sense -> Compute -> Actuate -> Pace pattern inside BumbleBotTeleop &amp; BumbleBotAutoDriver:
+hardware.readSensors();                                              // 1. SENSE (1x bulk read)
+u.setFromGamepads(driverPad, operatorPad, hardware.getShooterVelocityTps(), canRun());
+simulink.step(u, y);                                                 // 2. COMPUTE (pure math, Ts = 0.02 s)
+hardware.applyOutputs(y);                                            // 3. ACTUATE (motors + latched servo)
+pacer.waitForNextStep();                                             // 4. PACE (deterministic 50 Hz)</code></pre>
+
+      <table>
+        <thead><tr><th>Order</th><th>File</th><th>Role &amp; Key Takeaway</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td><code>BumbleBotTeleop.java</code> (~65 lines)</td><td>Copies physical gamepads into <code>VirtualGamepad</code> and runs the 50 Hz loop inside <code>try/finally</code>.</td></tr>
+          <tr><td>2</td><td><code>BumbleBotSimpleAuto.java</code> (~47 lines)</td><td>Minimal 1-Tip starter Auto (<code>+23 pts</code>): LEAVE wall, lock HuskyLens on <code>C3</code>, fire 4 preloads, shut down cleanly.</td></tr>
+          <tr><td>3</td><td><code>VirtualGamepad.java</code></td><td>7 fields representing 8 active GP1/GP2 channels (<code>left_bumper</code> serves GP1 slow-mode &amp; GP2 reverse intake).</td></tr>
+          <tr><td>4</td><td><code>BumbleBotSimulinkTeleop.java</code></td><td>Hardware-free <code>ExtU</code>/<code>ExtY</code> controller: mecanum mixing, discrete flywheel PI+FF, integer 11-tick (<code>0.22 s</code>) latch.</td></tr>
+          <tr><td>5</td><td><code>FixedStepPacer.java</code> &amp; <code>BumbleBotHardware.java</code></td><td><code>20 ms</code> deterministic timer + FTC HAL (<code>fl_drive..br_drive</code>, <code>pollen_intake</code>, <code>hive_shooter</code>, <code>pollen_feeder</code>, <code>imu</code>).</td></tr>
+          <tr><td>6</td><td><code>HuskyLensHiveTracker.java</code></td><td>Throttled (<code>33 ms</code>) I2C <code>TAG_RECOGNITION</code> cluster averaging, aiming/ranging, and shooter power interpolation.</td></tr>
+          <tr><td>7</td><td><code>BumbleBotAutoDriver.java</code> &amp; <code>BumbleBotRedTwoTipAuto.java</code></td><td>Shared Auto primitives + readable 48-point Red 2-Tip + Strafe Park match script.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 id="signs-constants">Sign Conventions &amp; Tunable Constants Reference</h3>
+      <div class="callout warn">
+        <strong>Three Sign Conventions Students Always Mix Up (Check These First!)</strong>
+        1. <strong>Joystick Forward:</strong> Pushing <code>gamepad.left_stick_y</code> forward gives <code>-1.0</code>. Use <code>VirtualGamepad.setDriveCommand(+forward, +strafeRight, +turnCw)</code> so you think in positive forward.<br/>
+        2. <strong>Turn Direction:</strong> Gamepad <code>right_stick_x</code> is <strong>+ = Clockwise (Right)</strong>, while Control Hub IMU yaw is <strong>+ = Counter-Clockwise (Left)</strong> — so Auto passes <code>-headingErr</code>.<br/>
+        3. <strong>Encoder Mode:</strong> Drive motors use <code>RUN_WITHOUT_ENCODER</code> for open-loop power; <code>getCurrentPosition()</code> still counts ticks!
+      </div>
+
+      <table>
+        <thead><tr><th>Constant</th><th>File</th><th>BumbleBot Value</th><th>Plain-English Intuition / How to Tune</th></tr></thead>
+        <tbody>
+          <tr><td><code>SAMPLE_TIME_SEC</code></td><td><code>FixedStepPacer</code></td><td><code>0.02 s</code> (50 Hz)</td><td>Must match your Simulink Discrete Fixed-Step solver period.</td></tr>
+          <tr><td><code>WHEEL_DIAMETER_INCHES</code> / <code>TICKS_PER_MOTOR_REV</code></td><td><code>BumbleBotHardware</code></td><td><code>3.78"</code> / <code>537.7</code></td><td>Replace with your real wheel diameter and motor gearbox encoder spec.</td></tr>
+          <tr><td><code>SHOOTER_MAX_TPS</code> / <code>SHOOTER_TOLERANCE_TPS</code></td><td><code>BumbleBotSimulinkTeleop</code></td><td><code>2400.0</code> / <code>90.0 TPS</code></td><td>Measure your flywheel's free speed at <code>1.0</code> power in TeleOp; widen tolerance if shots stall.</td></tr>
+          <tr><td><code>FEEDER_LATCH_TICKS</code></td><td><code>BumbleBotSimulinkTeleop</code></td><td><code>11 ticks</code> (0.22 s)</td><td>Integer tick counter keeps servo extended even if ball contact dips flywheel RPM mid-shot.</td></tr>
+          <tr><td><code>SWEET_SPOT_TAG_WIDTH_PX</code></td><td><code>HuskyLensHiveTracker</code></td><td><code>30.0 px</code> (~42")</td><td>Place robot at best shooting spot and read <code>W</code> (AvgWidth) on Driver Station.</td></tr>
+          <tr><td><code>KP_TURN_PER_PX</code></td><td><code>HuskyLensHiveTracker</code></td><td><code>0.0085</code></td><td>Example: <code>50 px</code> off center &times; <code>0.0085</code> = <code>0.425</code> turn stick.</td></tr>
+          <tr><td><code>MIN_MOVE_COMMAND</code></td><td><code>BumbleBotAutoDriver</code></td><td><code>0.16</code></td><td>Minimum stick magnitude so chassis overcomes foam-tile static friction.</td></tr>
+          <tr><td><code>SAFE_AUTO_CUTOFF_SEC</code></td><td><code>BumbleBotAutoDriver</code></td><td><code>29.3 s</code></td><td>Leaves a <code>0.7 s</code> safety buffer before the 30.0 s buzzer (Rule G403).</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- SECTION 4 -->
+    <section id="huskylens-setup">
+      <h2>4. HuskyLens (<code>SEN0305</code>) Hardware Setup &amp; Calibration</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h4>1. Wiring &amp; Robot Controller Config</h4>
+          <ul>
+            <li>Connect the 4-pin Gravity cable (<code>+ - T R</code>) to a Control Hub <strong>I2C bus</strong> (e.g., I2C Bus 1; note REV uses 3.3V I2C — verify level compatibility per your cable).</li>
+            <li>On the HuskyLens screen: <em>General Settings &rarr; Protocol Type &rarr; I2C</em>, then <em>Save &amp; Return</em>.</li>
+            <li>In FTC Robot Controller Configuration, add an I2C device of type <strong>HuskyLens</strong> named <code>huskylens</code>.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>2. "Learn Multiple" Tag Training Order</h4>
+          <ul>
+            <li>Switch mode to <strong>Tag Recognition</strong>, open its menu, and enable <strong>Learn Multiple = ON</strong>.</li>
+            <li><strong>Red Audience CELL (C3):</strong> Train AprilTags <code>34, 35, 36, 37</code> in order &rarr; Learned IDs <strong>1, 2, 3, 4</strong>.</li>
+            <li><strong>Red Far CELL (C4):</strong> Train AprilTags <code>30, 31, 32, 33</code> in order &rarr; Learned IDs <strong>5, 6, 7, 8</strong>.</li>
+            <li><em>180&deg;-Rotated Blue Side:</em> Add a <code>BlueHiveCellTarget</code> enum in <code>HuskyLensHiveTracker</code> for D3 (<code>38–41</code>) and D4 (<code>42–45</code>).</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="huskylens-math" class="grid-2">
+        <!-- INLINE SVG #4: 320x240 FRAME -->
+        <div class="diagram-box">
+          <svg viewBox="0 0 360 270" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="HuskyLens 320x240 Camera Frame">
+            <rect x="20" y="15" width="320" height="240" fill="#0f172a" stroke="#38bdf8" stroke-width="2" rx="6"/>
+            <line x1="180" y1="15" x2="180" y2="255" stroke="#38bdf8" stroke-dasharray="5,4"/>
+            <rect x="170" y="15" width="20" height="240" fill="#38bdf8" opacity="0.14"/>
+            <rect x="182" y="95" width="28" height="28" fill="#fef08a" stroke="#eab308" stroke-width="1.5"/>
+            <rect x="214" y="95" width="28" height="28" fill="#fef08a" stroke="#eab308" stroke-width="1.5"/>
+            <rect x="246" y="95" width="28" height="28" fill="#fef08a" stroke="#eab308" stroke-width="1.5"/>
+            <text x="196" y="113" text-anchor="middle" font-size="9" font-weight="700" fill="#0f172a">ID1</text>
+            <text x="228" y="113" text-anchor="middle" font-size="9" font-weight="700" fill="#0f172a">ID2</text>
+            <text x="260" y="113" text-anchor="middle" font-size="9" font-weight="700" fill="#0f172a">ID3</text>
+            <circle cx="228" cy="109" r="5" fill="#ef4444"/>
+            <line x1="180" y1="138" x2="228" y2="138" stroke="#f87171" stroke-width="2"/>
+            <text x="205" y="154" text-anchor="middle" font-size="10" fill="#fca5a5">+48 px → Turn CW</text>
+            <text x="180" y="34" text-anchor="middle" font-size="10.5" fill="#7dd3fc">Center X = 160 px (±10 px aim tol)</text>
+            <text x="228" y="84" text-anchor="middle" font-size="10" fill="#fde047">Avg Width = 28 px</text>
+          </svg>
+          <div class="diagram-caption">Diagram 4 — <code>320&times;240</code> HuskyLens frame averages visible tags in the active CELL cluster.</div>
+        </div>
+
+        <!-- INLINE SVG #5: POWER CURVE -->
+        <div class="diagram-box">
+          <svg viewBox="0 0 360 270" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tag Width to Shooter Power Curve">
+            <rect x="20" y="15" width="320" height="240" fill="#ffffff" stroke="#cbd5e1" rx="6"/>
+            <line x1="65" y1="210" x2="315" y2="210" stroke="#334155" stroke-width="1.8"/>
+            <line x1="65" y1="40" x2="65" y2="210" stroke="#334155" stroke-width="1.8"/>
+            <line x1="95" y1="65" x2="285" y2="170" stroke="#0f4c81" stroke-width="3"/>
+            <circle cx="95" cy="65" r="5.5" fill="#dc2626"/>
+            <circle cx="190" cy="117.5" r="6" fill="#15803d"/>
+            <circle cx="285" cy="170" r="5.5" fill="#2563eb"/>
+            <text x="102" y="57" font-size="10.5" font-weight="700" fill="#dc2626">18 px (Far) → 0.88</text>
+            <text x="196" y="112" font-size="10.5" font-weight="700" fill="#15803d">30 px (Sweet) → 0.75</text>
+            <text x="215" y="190" font-size="10.5" font-weight="700" fill="#2563eb">42 px (Close) → 0.62</text>
+            <text x="190" y="236" text-anchor="middle" font-size="11" font-weight="700" fill="#334155">Apparent AprilTag Width (pixels)</text>
+            <text x="36" y="128" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155" transform="rotate(-90 36 128)">GP2 right_trigger</text>
+          </svg>
+          <div class="diagram-caption">Diagram 5 — Linear shooter power interpolation from apparent 3.25" tag width.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5 -->
+    <section id="ai-workflow">
+      <h2>5. Build <em>Your</em> Robot's Auto with an AI Agent (No Copy-Pasting)</h2>
+      <p>
+        Do <strong>not</strong> paste BumbleBot's code into your AI prompt. Instead, fill out the 2 short specs below
+        for <strong>your</strong> real robot, ask Antigravity to build one small milestone at a time, and inspect its
+        output using the 6-Point Review Checklist.
+      </p>
+
+      <div class="prompt-compare">
+        <div class="prompt-bad">
+          <h4>Bad Prompt (Causes Bugs &amp; Copy-Paste)</h4>
+          <p><em>"Copy BumbleBotRedTwoTipAuto.java and make it work for my robot on Blue side."</em></p>
+          <p>Why it fails: keeps BumbleBot's fake motor names, wheel size, Red tags, and starting corner.</p>
+        </div>
+        <div class="prompt-good">
+          <h4>Good Prompt (Spec-Driven, Zero Copy-Paste)</h4>
+          <p><em>"Using the VirtualGamepad + ExtU/ExtY + FixedStepPacer pattern, write Milestone 2 (Leave + IMU Turn) for our 180&deg;-rotated Blue Alliance robot using the Hardware &amp; Gamepad spec below. Use try/finally and stop motors at 29.3 s."</em></p>
+        </div>
+      </div>
+
+      <h3 id="spec-templates">Fillable Spec Templates (Click Copy, Fill In Your Real Robot Details)</h3>
+      <div class="template-wrap">
+        <button class="copy-btn" onclick="copyTemplate('spec-hw', this)">Copy Spec</button>
+<pre id="spec-hw"><code>=== MY ROBOT HARDWARE, GAMEPAD &amp; SIMULINK SPEC ===
+1. Drivetrain: [Mecanum / Tank], Wheel diameter: [__ in], Ticks/rev: [____]
+2. Hub Motor Names: FL=[____], FR=[____], BL=[____], BR=[____] (Reversed: [____])
+3. Mechanisms: Intake=[____], Shooter=[____] (Max TPS=[____], Control=[REV RUN_USING_ENCODER / Simulink PI+FF]), Feeder Servo=[____] (Retract=[__], Push=[__])
+4. Gamepad Bindings: GP1=[sticks/slow], GP2=[intake in/out, shooter trigger/preset, fire button]
+5. IMU Orientation on Control Hub: Logo=[UP/...] USB=[FORWARD/...]
+6. Our Real TeleOp / Simulink step() Signature (inspect your .h / Java wrapper!):
+   - Inputs (ExtU): [list GP1/GP2 axes, buttons, and sensor feedback fields]
+   - Sample Time Ts: [0.02 s]  |  Has initialize() and terminate()? [Yes/No]</code></pre>
+      </div>
+
+      <div class="template-wrap">
+        <button class="copy-btn" onclick="copyTemplate('spec-vision', this)">Copy Spec</button>
+<pre id="spec-vision"><code>=== MY HUSKYLENS &amp; BIOBUZZ AUTO PLAN ===
+1. Alliance &amp; Start Tile: [Red / 180-deg rotated Blue], Tile [__], touching wall, clear of Flower (G304.D)
+2. HuskyLens I2C Name: "[huskylens]" | Center X target: [160 px]
+3. Trained Learned IDs:
+   - Audience CELL (Tags [34-37 Red / 38-41 Blue]): Learned IDs [__..__]
+   - Far CELL      (Tags [30-33 Red / 42-45 Blue]): Learned IDs [__..__]
+4. Sweet-Spot Calibration (measured in TeleOp telemetry):
+   - Close = [__ px] -&gt; trigger [__] | Sweet = [__ px] -&gt; trigger [__] | Far = [__ px] -&gt; trigger [__]
+5. Phase List (max 4 elements in hopper per Rule G407, park in Loading Zone, 29.3 s G403 cutoff):
+   - Phase 1: ...</code></pre>
+      </div>
+
+      <h3 id="milestones">4 Incremental Build Milestones (Never Prompt the Whole Auto at Once!)</h3>
+      <ul class="milestone-list">
+        <li><input type="checkbox" id="m1" data-key="bb_m1"/><div><strong>Milestone 1 — VirtualGamepad + TeleOp Parity:</strong> Wrap your real TeleOp / Simulink <code>step()</code> and drive with physical controllers at 50 Hz. <em>Prompt stem:</em> "Create our Hardware HAL and 50 Hz TeleOp wrapping our ExtU/ExtY controller." Verify active <code>Work ms &le; 20 ms</code> (note: <code>Cycle ms</code> includes sleep to 20 ms) and shooter velocity telemetry.</div></li>
+        <li><input type="checkbox" id="m2" data-key="bb_m2"/><div><strong>Milestone 2 — LEAVE + IMU Turn OpMode:</strong> Prompt the AI for a 45-line Auto that drives 20 in. off the wall, turns +45&deg;, and stops cleanly in <code>try/finally</code>. Verify motor &amp; IMU signs on blocks!</div></li>
+        <li><input type="checkbox" id="m3" data-key="bb_m3"/><div><strong>Milestone 3 — HuskyLens Aim-Only &amp; 1-Tip Starter:</strong> Add your tag tracker with your Learned IDs. <em>Prompt stem:</em> "Add a 33 ms-throttled HuskyLens tracker for our Learned IDs and test aim-only before firing 4 preloads."</div></li>
+        <li><input type="checkbox" id="m4" data-key="bb_m4"/><div><strong>Milestone 4 — 2-Tip + Park &amp; Rule G407/G403 Audit:</strong> <em>Prompt stem:</em> "Extend our 1-Tip Auto with 1 Garden/Flower cycle and Loading Zone park, keeping intake OFF on transits, shot-count verified before pickup, and full motor stop at 29.3 s."</div></li>
+      </ul>
+
+      <h3 id="ai-review">6-Point AI Code Review Checklist (Catch Common AI Mistakes)</h3>
+      <ol>
+        <li><strong>Inverted Y-Axis?</strong> Did the AI remember <code>left_stick_y</code> is negative for forward (or use <code>setDriveCommand</code>)?</li>
+        <li><strong>IMU vs. Stick Sign?</strong> IMU yaw is <code>+CCW</code> while <code>right_stick_x</code> is <code>+CW</code> — did it negate <code>headingErr</code>?</li>
+        <li><strong>Minimum Power Floor?</strong> Does vision/PID have a floor (~<code>0.14–0.16</code>) so the bot doesn't stall 3&deg; from target?</li>
+        <li><strong>G407 Hopper Safety?</strong> Is the intake explicitly <code>false</code> during every transit/reverse leg, and skipped if shots weren't verified?</li>
+        <li><strong>No Blind Shooting (G417)?</strong> Does firing abort if HuskyLens lost fresh lock on the upward CELL?</li>
+        <li><strong>G403 Cutoff &amp; No Post-Match Servo Twitch?</strong> Does <code>try/finally</code> stop motors at <code>29.3 s</code> without issuing new servo positions?</li>
+      </ol>
+    </section>
+
+    <!-- SECTION 6 -->
+    <section id="troubleshooting">
+      <h2>6. Troubleshooting &amp; Pre-Match Checklist</h2>
+      <table>
+        <thead><tr><th>Symptom</th><th>Likely Cause</th><th>Fix</th></tr></thead>
+        <tbody>
+          <tr><td>HuskyLens shows <code>OFFLINE</code></td><td>Protocol set to UART/Auto, wrong I2C port, or RC config not named <code>huskylens</code>.</td><td>Set HuskyLens General Settings &rarr; Protocol &rarr; <code>I2C</code> and Save.</td></tr>
+          <tr><td>Tags detected with wrong IDs</td><td><em>Learn Multiple</em> was off, or tags trained in reverse order.</td><td>Forget all tags, enable <em>Learn Multiple</em>, retrain 1..4 (Audience) then 5..8 (Far).</td></tr>
+          <tr><td>Robot spins wildly during turn or aim</td><td>IMU yaw sign inverted or <code>right_stick_x</code> not negated against IMU.</td><td>Verify IMU <code>+CCW</code> in TeleOp telemetry and keep <code>-headingErr</code> in Auto.</td></tr>
+          <tr><td>Feeder never pushes (button A ignored)</td><td><code>SHOOTER_MAX_TPS</code> too high or <code>SHOOTER_TOLERANCE_TPS</code> (<code>90.0</code>) too tight.</td><td>Read actual max TPS at <code>1.0</code> trigger in TeleOp and update constants.</td></tr>
+          <tr><td>Telemetry shows high Work &gt; 20 ms</td><td>Missing <code>BulkCachingMode.MANUAL</code> or unthrottled I2C reads.</td><td>Verify 1x <code>clearBulkCache()</code> per tick and <code>33 ms</code> HuskyLens deadline.</td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout">
+        <strong>Driver Station Pre-Match 4-Point Check:</strong>
+        (1) 30-second AUTO timer <strong>ON</strong> (Rule <strong>G305</strong>) &bull;
+        (2) Robot on Red <code>A2</code> south half, touching wall, clear of <code>A2/A3</code> Flower (<strong>G304.D</strong>) &bull;
+        (3) 4 pre-loaded POLLEN seated (<strong>G304.G</strong>) &bull;
+        (4) HuskyLens &amp; IMU online in <code>opModeInInit()</code> telemetry &amp; Simulink External Mode OFF (<strong>R704.D</strong>).
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+  function copyTemplate(id, btn) {
+    const text = document.getElementById(id).innerText;
+    const markCopied = () => {
+      const orig = btn.innerText;
+      btn.innerText = 'Copied!';
+      setTimeout(() => { btn.innerText = orig; }, 1400);
+    };
+    const fallbackCopy = () => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); markCopied(); } catch (_) {}
+      document.body.removeChild(ta);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(markCopied, fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  }
+
+  document.querySelectorAll('.milestone-list input[type="checkbox"]').forEach(cb => {
+    const key = cb.dataset.key;
+    try {
+      cb.checked = localStorage.getItem(key) === 'true';
+      cb.addEventListener('change', () => localStorage.setItem(key, cb.checked));
+    } catch (_) {}
+  });
+
+  const navLinks = Array.from(document.querySelectorAll('.sidebar nav a'));
+  const setActiveLink = (hash) => {
+    navLinks.forEach(a => a.classList.toggle('active', a.getAttribute('href') === hash));
+  };
+  navLinks.forEach(a => a.addEventListener('click', () => setActiveLink(a.getAttribute('href'))));
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting && entry.target.id) {
+          setActiveLink('#' + entry.target.id);
+        }
+      });
+    }, { rootMargin: '-20% 0px -65% 0px' });
+    document.querySelectorAll('section[id], h3[id]').forEach(el => observer.observe(el));
+  }
+</script>
+</body>
+</html>

@@ -1,272 +1,230 @@
 package org.firstinspires.ftc.teamcode.biobuzz;
 
-import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
-import com.qualcomm.robotcore.hardware.DcMotor;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
-import com.qualcomm.robotcore.hardware.HardwareMap;
-import com.qualcomm.robotcore.hardware.IMU;
-import com.qualcomm.robotcore.hardware.Servo;
-import com.qualcomm.robotcore.util.Range;
-
-import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
-
 /**
  * BumbleBotSimulinkTeleop
  * =======================
- * Fictional Java wrapper representing the Simulink-generated TeleOp controller for "BumbleBot".
+ * Pure, hardware-free Java controller following the MathWorks Embedded Coder fixed-step pattern
+ * ({@code initialize()}, {@code step(ExtU, ExtY)}, {@code terminate()}, {@code Ts = 0.02 s}).
+ * Neither this class nor {@link VirtualGamepad} imports any FTC SDK packages, so you can compile
+ * and run Software-in-the-Loop (SIL) unit tests on any desktop JVM without Android dependencies.
  *
- * TEACHING NOTE — HOW SIMULINK & JAVA WORK TOGETHER:
+ * REAL MATHWORKS SIMULINK -> FTC DEPLOYMENT WORKFLOWS:
+ * ----------------------------------------------------
+ * MathWorks does not ship a dedicated FTC Control Hub target (the "Simulink Support Package for
+ * Android Devices" builds standalone phone apps rather than FtcRobotController OpModes). Teams use:
+ *   A. Embedded Coder C/C++ + JNI: Generate hardware-free C/C++ ({@code ert.tlc}, FixedStep=0.02s)
+ *      exposing {@code model_initialize()}, {@code model_step()}, {@code model_terminate()}, and
+ *      {@code ExtU}/{@code ExtY} structs; compile into a {@code .so} via Android NDK/CMake and call
+ *      it from Java via {@code System.loadLibrary(...)}.
+ *   B. Offline MBD + Manual Java Port: Tune and simulate your controller in MATLAB/Simulink, then
+ *      port the verified discrete equations into a hardware-free Java class with this same contract.
+ *
+ * COMPETITION WI-FI COMPLIANCE (BIOBUZZ Rule R704.D):
  * --------------------------------------------------
- * In a Simulink-based FTC workflow, the control-systems diagrams (mecanum wheel mixing,
- * flywheel velocity PID, feeder safety interlock, slow-mode scaling) are modeled in Simulink
- * and exported as a periodic step function that runs once every control cycle (~20 ms / 50 Hz):
- *
- *     Inputs (gamepad1, gamepad2, motor feedback) ---> [ Simulink Model Step ] ---> Actuator Commands
- *
- * Because this is a fictional proof-of-concept robot so you can study the architecture without
- * copying hardware-specific code onto your real robot, this class implements the Java equivalent
- * of that generated Simulink model_step() method alongside read-only navigation sensors.
- *
- * FICTIONAL BUMBLEBOT HARDWARE MAP NAMES:
- * ---------------------------------------
- *   Drive Motors (Mecanum): "fl_drive", "fr_drive", "bl_drive", "br_drive"
- *   Intake Motor:           "pollen_intake"
- *   Fixed Shooter Flywheel: "hive_shooter"   (DcMotorEx with encoder for RPM control)
- *   Pollen Feeder Servo:    "pollen_feeder"  (pushes 1 POLLEN at a time into the flywheel)
- *   Control Hub IMU:        "imu"
+ * Never use Simulink External Mode (live TCP/IP tuning over Wi-Fi) during an FTC match; external
+ * streaming services on the Robot Controller Wi-Fi network are prohibited under Rule R704.D.
  */
 public class BumbleBotSimulinkTeleop {
 
-    // --- Fictional BumbleBot Physical Constants (DO NOT copy blindly to a real robot!) ---
-    private static final double WHEEL_DIAMETER_INCHES = 3.78;     // 96 mm mecanum wheels
-    private static final double TICKS_PER_MOTOR_REV   = 537.7;    // ~312 RPM yellow-jacket planetary motor
-    private static final double TICKS_PER_INCH        =
-            TICKS_PER_MOTOR_REV / (Math.PI * WHEEL_DIAMETER_INCHES);
-    private static final double STRAFE_SLIP_FACTOR    = 1.12;     // Mecanum rollers slip ~12% sideways
+    public static final double SAMPLE_TIME_SEC = FixedStepPacer.SAMPLE_TIME_SEC; // 0.02 s (50 Hz)
 
-    // Fixed-angle shooter constants
-    private static final double SHOOTER_MAX_TICKS_PER_SEC   = 2400.0;
-    private static final double SHOOTER_SPEED_TOLERANCE_TPS = 90.0;
+    // --- Discrete Flywheel PI + Feedforward Constants ---
+    public static final double SHOOTER_MAX_TPS         = 2400.0;
+    public static final double SHOOTER_TOLERANCE_TPS   = 90.0;
+    private static final double SHOOTER_MIN_ACTIVE_TPS = 100.0;
+    private static final double SHOOTER_KP             = 0.00055;
+    private static final double SHOOTER_KI             = 0.00045;
+    private static final double INTEGRAL_CLAMP         = 0.25;
 
-    // Feeder servo positions
-    private static final double FEEDER_RETRACTED_POS = 0.15;
-    private static final double FEEDER_PUSH_POS      = 0.72;
+    // --- Integer-Tick Feeder Latch Timing (eliminates IEEE-754 float drift) ---
+    public static final double FEEDER_RETRACTED_POS   = 0.15;
+    public static final double FEEDER_PUSH_POS        = 0.72;
+    private static final int   FEEDER_LATCH_TICKS     = 11; // 11 * 0.02 s = 0.22 s push
+    private static final int   FEEDER_COOLDOWN_TICKS  = 22; // 22 * 0.02 s = 0.44 s full push+retract cycle
 
-    // --- Hardware References ---
-    private DcMotorEx frontLeftDrive;
-    private DcMotorEx frontRightDrive;
-    private DcMotorEx backLeftDrive;
-    private DcMotorEx backRightDrive;
+    /** Root Input Bus ({@code ExtU}): populated every tick during the Sense step. */
+    public static class ExtU {
+        public float   gp1LeftStickX;
+        public float   gp1LeftStickY;
+        public float   gp1RightStickX;
+        public boolean gp1LeftBumper;
 
-    private DcMotor pollenIntake;
-    private DcMotorEx hiveShooter;
-    private Servo pollenFeeder;
-    private IMU imu;
+        public boolean gp2RightBumper;
+        public boolean gp2LeftBumper;
+        public float   gp2RightTrigger;
+        public boolean gp2ButtonA;
 
-    // --- Internal Simulink State Variables ---
-    private double targetShooterVelocityTps = 0.0;
-    private boolean shooterAtSpeed = false;
+        public double  measuredShooterVelocityTps;
+        public boolean enable;
 
-    // Encoder zero-offsets so Autonomous can measure leg distances without resetting Simulink's motors
-    private int flZeroOffset = 0;
-    private int frZeroOffset = 0;
-    private int blZeroOffset = 0;
-    private int brZeroOffset = 0;
+        /** Copies virtual gamepad signals and measured flywheel velocity into the Simulink input bus. */
+        public void setFromGamepads(
+                VirtualGamepad driver,
+                VirtualGamepad operator,
+                double measuredShooterVelocityTps,
+                boolean enable
+        ) {
+            this.gp1LeftStickX  = driver.left_stick_x;
+            this.gp1LeftStickY  = driver.left_stick_y;
+            this.gp1RightStickX = driver.right_stick_x;
+            this.gp1LeftBumper  = driver.left_bumper;
 
-    /**
-     * Equivalent to Simulink's {@code model_initialize()}: binds hardware from the FTC HardwareMap
-     * and sets safe initial states (Rule G304.H: robot must remain motionless during INIT!).
-     */
-    public void init(HardwareMap hardwareMap) {
-        frontLeftDrive  = hardwareMap.get(DcMotorEx.class, "fl_drive");
-        frontRightDrive = hardwareMap.get(DcMotorEx.class, "fr_drive");
-        backLeftDrive   = hardwareMap.get(DcMotorEx.class, "bl_drive");
-        backRightDrive  = hardwareMap.get(DcMotorEx.class, "br_drive");
+            this.gp2RightBumper  = operator.right_bumper;
+            this.gp2LeftBumper   = operator.left_bumper;
+            this.gp2RightTrigger = operator.right_trigger;
+            this.gp2ButtonA      = operator.a;
 
-        pollenIntake = hardwareMap.get(DcMotor.class, "pollen_intake");
-        hiveShooter  = hardwareMap.get(DcMotorEx.class, "hive_shooter");
-        pollenFeeder = hardwareMap.get(Servo.class, "pollen_feeder");
-
-        // Left-side motors typically need reversing on a bevel/belt mecanum chassis
-        frontLeftDrive.setDirection(DcMotorSimple.Direction.REVERSE);
-        backLeftDrive.setDirection(DcMotorSimple.Direction.REVERSE);
-        frontRightDrive.setDirection(DcMotorSimple.Direction.FORWARD);
-        backRightDrive.setDirection(DcMotorSimple.Direction.FORWARD);
-
-        // BRAKE mode helps the robot stop crisply in the LOADING ZONE before the 0:30 buzzer (Rule G403)
-        for (DcMotorEx motor : new DcMotorEx[]{frontLeftDrive, frontRightDrive, backLeftDrive, backRightDrive}) {
-            motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-            motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-            motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+            this.measuredShooterVelocityTps = measuredShooterVelocityTps;
+            this.enable = enable;
         }
+    }
 
-        // Shooter uses built-in closed-loop velocity control (RUN_USING_ENCODER)
-        hiveShooter.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        hiveShooter.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+    /** Root Output Bus ({@code ExtY}): written to actuators during the Actuate step. */
+    public static class ExtY {
+        public double  flPower;
+        public double  frPower;
+        public double  blPower;
+        public double  brPower;
+        public double  intakePower;
+        public double  shooterMotorPower;
+        public boolean shooterCoast;
+        public boolean commandFeeder;
+        public double  feederServoPosition;
+        public double  targetShooterVelocityTps;
+        public boolean shooterAtSpeed;
+        public boolean feederPushActive;
+        public boolean feederReady;
+    }
 
-        // Initialize the Control Hub's onboard IMU for field/robot heading
-        imu = hardwareMap.get(IMU.class, "imu");
-        IMU.Parameters imuParams = new IMU.Parameters(
-                new RevHubOrientationOnRobot(
-                        RevHubOrientationOnRobot.LogoFacingDirection.UP,
-                        RevHubOrientationOnRobot.UsbFacingDirection.FORWARD
-                )
-        );
-        imu.initialize(imuParams);
-        imu.resetYaw();
+    // --- Discrete Internal States (equivalent to Simulink DWork) ---
+    private double shooterIntegralTerm = 0.0;
+    private int    feederLatchTicksRemaining    = 0;
+    private int    feederCooldownTicksRemaining = 0;
 
-        resetDriveMeasurement();
-        // NOTE: Do NOT command servo movement during init if it would make the robot twitch after
-        // completion of initialization; set safe zero powers on all motors.
-        stopMotorsOnly();
+    /** Equivalent to {@code model_initialize()}: zeroes all discrete controller states. */
+    public void initialize() {
+        resetStates();
     }
 
     /**
-     * Equivalent to Simulink's {@code model_step()}: consumes one frame of Driver + Operator
-     * gamepad inputs and updates every motor and servo on BumbleBot.
+     * Equivalent to {@code model_step()}: executes one deterministic 20 ms discrete control step.
      *
-     * Both TeleOp (human gamepads) and Autonomous (virtual gamepads) call THIS EXACT METHOD.
-     *
-     * @param driverPad   Gamepad 1 inputs (mecanum translation & rotation)
-     * @param operatorPad Gamepad 2 inputs (intake, continuous shooter power, feeder button)
+     * @param u Input signals ({@code ExtU}) sampled before this step
+     * @param y Output commands ({@code ExtY}) to apply to motors/servos after this step
      */
-    public void step(VirtualGamepad driverPad, VirtualGamepad operatorPad) {
-        // ---------------------------------------------------------------------
-        // 1. MECANUM DRIVETRAIN SUBSYSTEM (Gamepad 1)
-        // ---------------------------------------------------------------------
-        double speedScale = driverPad.left_bumper ? 0.50 : 1.00;
-        double forward = -driverPad.left_stick_y * speedScale; // Negate FTC Y-axis so + = forward
-        double strafe  =  driverPad.left_stick_x * speedScale;
-        double turn    =  driverPad.right_stick_x * speedScale;
+    public void step(ExtU u, ExtY y) {
+        if (!u.enable) {
+            zeroOutputs(y);
+            resetStates();
+            return;
+        }
 
-        double flPower = forward + strafe + turn;
-        double frPower = forward - strafe - turn;
-        double blPower = forward - strafe + turn;
-        double brPower = forward + strafe - turn;
+        // 1. Mecanum Wheel Mixing (GP1)
+        double speedScale = u.gp1LeftBumper ? 0.50 : 1.00;
+        double forward = -u.gp1LeftStickY * speedScale;
+        double strafe  =  u.gp1LeftStickX * speedScale;
+        double turn    =  u.gp1RightStickX * speedScale;
 
-        // Normalize wheel powers so no motor exceeds [-1.0, +1.0] while preserving direction ratio
-        double maxMagnitude = Math.max(1.0,
-                Math.max(Math.abs(flPower),
-                Math.max(Math.abs(frPower),
-                Math.max(Math.abs(blPower), Math.abs(brPower)))));
+        double fl = forward + strafe + turn;
+        double fr = forward - strafe - turn;
+        double bl = forward - strafe + turn;
+        double br = forward + strafe - turn;
 
-        frontLeftDrive.setPower(flPower / maxMagnitude);
-        frontRightDrive.setPower(frPower / maxMagnitude);
-        backLeftDrive.setPower(blPower / maxMagnitude);
-        backRightDrive.setPower(brPower / maxMagnitude);
+        double maxMag = Math.max(1.0,
+                Math.max(Math.abs(fl), Math.max(Math.abs(fr), Math.max(Math.abs(bl), Math.abs(br)))));
+        y.flPower = fl / maxMag;
+        y.frPower = fr / maxMag;
+        y.blPower = bl / maxMag;
+        y.brPower = br / maxMag;
 
-        // ---------------------------------------------------------------------
-        // 2. GROUND POLLEN INTAKE SUBSYSTEM (Gamepad 2 Bumpers)
-        // ---------------------------------------------------------------------
-        if (operatorPad.right_bumper) {
-            pollenIntake.setPower(1.0);    // Intake POLLEN inward
-        } else if (operatorPad.left_bumper) {
-            pollenIntake.setPower(-0.85);  // Reverse to clear / avoid >4 elements (Rule G407)
+        // 2. Ground Intake (GP2 Bumpers)
+        if (u.gp2RightBumper) {
+            y.intakePower = 1.0;
+        } else if (u.gp2LeftBumper) {
+            y.intakePower = -0.85;
         } else {
-            pollenIntake.setPower(0.0);
+            y.intakePower = 0.0;
         }
 
-        // ---------------------------------------------------------------------
-        // 3. FIXED SHOOTER & FEEDER INTERLOCK SUBSYSTEM (Gamepad 2 Trigger + A)
-        // ---------------------------------------------------------------------
-        double requestedPower = Range.clip(operatorPad.right_trigger, 0.0, 1.0);
-        targetShooterVelocityTps = requestedPower * SHOOTER_MAX_TICKS_PER_SEC;
-        hiveShooter.setVelocity(targetShooterVelocityTps);
+        // 3. Discrete Flywheel PI + Feedforward Velocity Controller w/ Conditional Anti-Windup
+        double trigger = clip(u.gp2RightTrigger, 0.0, 1.0);
+        double targetTps = trigger * SHOOTER_MAX_TPS;
+        y.targetShooterVelocityTps = targetTps;
 
-        double actualVelocityTps = hiveShooter.getVelocity();
-        shooterAtSpeed = (targetShooterVelocityTps > 200.0)
-                && (Math.abs(actualVelocityTps - targetShooterVelocityTps) <= SHOOTER_SPEED_TOLERANCE_TPS);
-
-        // Simulink Interlock: Only push a POLLEN into the flywheel when operator presses 'A'
-        // AND the flywheel has actually spun up to the requested speed (prevents weak/short shots!).
-        if (operatorPad.a && shooterAtSpeed) {
-            pollenFeeder.setPosition(FEEDER_PUSH_POS);
+        if (targetTps < SHOOTER_MIN_ACTIVE_TPS) {
+            shooterIntegralTerm = 0.0;
+            y.shooterMotorPower = 0.0;
+            y.shooterCoast = true;
+            y.shooterAtSpeed = false;
         } else {
-            pollenFeeder.setPosition(FEEDER_RETRACTED_POS);
+            double errorTps = targetTps - u.measuredShooterVelocityTps;
+            double feedforward = targetTps / SHOOTER_MAX_TPS;
+            double unsatOutput = feedforward + (SHOOTER_KP * errorTps) + shooterIntegralTerm;
+
+            // Only integrate when not saturated in the same direction as the error (anti-windup)
+            boolean satHigh = (unsatOutput >= 1.0) && (errorTps > 0.0);
+            boolean satLow  = (unsatOutput <= 0.0) && (errorTps < 0.0);
+            if (!satHigh && !satLow) {
+                shooterIntegralTerm = clip(
+                        shooterIntegralTerm + (SHOOTER_KI * errorTps * SAMPLE_TIME_SEC),
+                        -INTEGRAL_CLAMP,
+                        INTEGRAL_CLAMP
+                );
+            }
+
+            y.shooterMotorPower = clip(feedforward + (SHOOTER_KP * errorTps) + shooterIntegralTerm, 0.0, 1.0);
+            y.shooterCoast = false;
+            y.shooterAtSpeed = Math.abs(errorTps) <= SHOOTER_TOLERANCE_TPS;
         }
+
+        // 4. Integer-Tick Latched Feeder Safety Interlock (GP2 Button A)
+        if (feederLatchTicksRemaining > 0) {
+            feederLatchTicksRemaining--;
+        }
+        if (feederCooldownTicksRemaining > 0) {
+            feederCooldownTicksRemaining--;
+        }
+
+        if (u.gp2ButtonA && y.shooterAtSpeed
+                && feederLatchTicksRemaining == 0 && feederCooldownTicksRemaining == 0) {
+            feederLatchTicksRemaining    = FEEDER_LATCH_TICKS;
+            feederCooldownTicksRemaining = FEEDER_COOLDOWN_TICKS;
+        }
+
+        y.commandFeeder       = true;
+        y.feederPushActive    = (feederLatchTicksRemaining > 0);
+        y.feederReady         = (feederCooldownTicksRemaining == 0);
+        y.feederServoPosition = y.feederPushActive ? FEEDER_PUSH_POS : FEEDER_RETRACTED_POS;
     }
 
-    /**
-     * Immediately commands zero power on all motors and retracts the feeder.
-     *
-     * CRITICAL FOR BIOBUZZ RULE G403:
-     * Robots MUST be motionless during the 8-second transition period between AUTO and TELEOP.
-     * Calling stopAll() at the end of Autonomous guarantees no lingering motor commands remain active.
-     */
-    public void stopAll() {
-        stopMotorsOnly();
-        pollenFeeder.setPosition(FEEDER_RETRACTED_POS);
+    /** Equivalent to {@code model_terminate()}: cleans up discrete state (or native JNI memory). */
+    public void terminate() {
+        resetStates();
     }
 
-    private void stopMotorsOnly() {
-        frontLeftDrive.setPower(0.0);
-        frontRightDrive.setPower(0.0);
-        backLeftDrive.setPower(0.0);
-        backRightDrive.setPower(0.0);
-        pollenIntake.setPower(0.0);
-        hiveShooter.setVelocity(0.0);
-        targetShooterVelocityTps = 0.0;
-        shooterAtSpeed = false;
+    private void resetStates() {
+        shooterIntegralTerm = 0.0;
+        feederLatchTicksRemaining = 0;
+        feederCooldownTicksRemaining = 0;
     }
 
-    // =========================================================================
-    // READ-ONLY SENSOR FEEDBACK FOR AUTONOMOUS NAVIGATION & TELEMETRY
-    // =========================================================================
-
-    /** Zeroes the relative distance measurement before starting a new Autonomous drive leg. */
-    public void resetDriveMeasurement() {
-        flZeroOffset = frontLeftDrive.getCurrentPosition();
-        frZeroOffset = frontRightDrive.getCurrentPosition();
-        blZeroOffset = backLeftDrive.getCurrentPosition();
-        brZeroOffset = backRightDrive.getCurrentPosition();
+    private static void zeroOutputs(ExtY y) {
+        y.flPower = 0.0;
+        y.frPower = 0.0;
+        y.blPower = 0.0;
+        y.brPower = 0.0;
+        y.intakePower = 0.0;
+        y.shooterMotorPower = 0.0;
+        y.shooterCoast = true;
+        y.commandFeeder = false;
+        y.feederServoPosition = FEEDER_RETRACTED_POS;
+        y.targetShooterVelocityTps = 0.0;
+        y.shooterAtSpeed = false;
+        y.feederPushActive = false;
+        y.feederReady = false;
     }
 
-    /** Returns forward distance traveled (in inches) since the last {@link #resetDriveMeasurement()}. */
-    public double getForwardInches() {
-        double avgTicks = ((frontLeftDrive.getCurrentPosition() - flZeroOffset)
-                + (frontRightDrive.getCurrentPosition() - frZeroOffset)
-                + (backLeftDrive.getCurrentPosition() - blZeroOffset)
-                + (backRightDrive.getCurrentPosition() - brZeroOffset)) / 4.0;
-        return avgTicks / TICKS_PER_INCH;
-    }
-
-    /** Returns rightward strafe distance (in inches) since the last {@link #resetDriveMeasurement()}. */
-    public double getStrafeRightInches() {
-        double strafeTicks = ((frontLeftDrive.getCurrentPosition() - flZeroOffset)
-                - (frontRightDrive.getCurrentPosition() - frZeroOffset)
-                - (backLeftDrive.getCurrentPosition() - blZeroOffset)
-                + (backRightDrive.getCurrentPosition() - brZeroOffset)) / 4.0;
-        return strafeTicks / (TICKS_PER_INCH * STRAFE_SLIP_FACTOR);
-    }
-
-    /**
-     * Returns robot yaw angle in degrees from the IMU:
-     *   0.0 deg = initial starting heading,
-     *   positive (+) = counter-clockwise (left),
-     *   negative (-) = clockwise (right).
-     */
-    public double getHeadingDeg() {
-        return imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
-    }
-
-    /** Resets IMU yaw to 0.0 degrees at the robot's starting wall orientation. */
-    public void resetHeading() {
-        imu.resetYaw();
-    }
-
-    /** True when the fixed shooter flywheel is spun up within tolerance of the requested trigger speed. */
-    public boolean isShooterAtSpeed() {
-        return shooterAtSpeed;
-    }
-
-    /** Current flywheel velocity in encoder ticks/sec (useful for Driver Station telemetry). */
-    public double getShooterVelocityTps() {
-        return hiveShooter.getVelocity();
-    }
-
-    /** Target flywheel velocity in encoder ticks/sec set by {@code operatorPad.right_trigger}. */
-    public double getTargetShooterVelocityTps() {
-        return targetShooterVelocityTps;
+    private static double clip(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
     }
 }

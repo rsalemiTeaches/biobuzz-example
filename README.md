@@ -1,78 +1,70 @@
-# BIOBUZZ Autonomous Proof of Concept (`BumbleBot`)
+# BIOBUZZ Autonomous Example (`BumbleBot`)
 
-Example **FIRST Tech Challenge BIOBUZZ (TU13)** Java code written for a **fictional robot ("BumbleBot")** to demonstrate two ideas:
+> **Interactive Student Handbook:** Open [`docs/index.html`](docs/index.html) in any browser (or publish `/docs` with GitHub Pages) for visual field/architecture diagrams, HuskyLens `SEN0305` calibration steps, fillable robot spec sheets, and the **4-milestone guide to generating your own Auto with an AI agent — without copy-pasting**.
 
-1. **Driving Autonomous through a Simulink TeleOp Controller:** Instead of rewriting mecanum mixing, flywheel velocity PID, and feeder safety interlocks from scratch for Autonomous, the Autonomous OpMode acts as a **"Virtual Drive Team"** that writes stick, trigger, and button commands into two `VirtualGamepad` objects and feeds the exact same `simulink.step(driverPad, operatorPad)` function used during TeleOp.
-2. **Positioning & Shooter-Power Control with a HuskyLens (`SEN0305`):** Uses the FTC SDK's built-in `com.qualcomm.hardware.dfrobot.HuskyLens` I2C driver in `TAG_RECOGNITION` mode to center BumbleBot's fixed shooter on the active Red HIVE CELL AprilTag cluster, adjust range, and set flywheel power from apparent tag size.
+Example **FIRST Tech Challenge BIOBUZZ (TU13)** Java code for a **fictional robot (`BumbleBot`)**. It teaches two core ideas:
 
-> **Important for Students:** `BumbleBot` is intentionally fictional (motor names, wheel diameter, gear ratios, servo positions, and shooter gains are made up). Study the **architecture and control pattern**, then adapt the ideas to your own robot and Simulink model.
+1. **The "Virtual Drive Team" Pattern:** Both TeleOp (`BumbleBotTeleop`) and Autonomous (`BumbleBotSimpleAuto`, `BumbleBotRedTwoTipAuto`) control the robot by sending virtual stick, trigger, and button commands through the exact same hardware-free, fixed-step (`50 Hz` / `Ts = 0.02 s`) `BumbleBotSimulinkTeleop.step(ExtU, ExtY)` controller.
+2. **HuskyLens (`SEN0305`) Visual Aiming & Power Control:** Uses the FTC SDK's stock `com.qualcomm.hardware.dfrobot.HuskyLens` I2C driver in `TAG_RECOGNITION` mode to aim BumbleBot's fixed shooter at the active Red HIVE CELL AprilTag cluster and interpolate flywheel power from apparent tag width.
 
 ---
 
-## Fictional `BumbleBot` Specification
+## BIOBUZZ in 3 Lines + Red-Side Field Map
 
-| Subsystem | Fictional Hardware | Role in Autonomous |
+In **BIOBUZZ**, alliances collect yellow **POLLEN** and launch them into bi-stable **HIVE CELLS** to tip the HIVE (`+20 pts` each), then park in their **LOADING ZONE** (`+5 pts`). During AUTO, Red stays in Columns **A–C** (`G402`) and may hold at most **4 scoring elements** at once (`G407`).
+
+```text
+IMU Heading Compass:   +90° = North (+Y)   |   0° = East (+X)   |   -90° = South (-Y)   |   ±180° = West (-X)
+
+       North / Far Wall (Y = 144")
+    +--------+--------+--------+--- ... (Blue Side Columns D, E, F)
+  6 |   A6   |   B6  [FLOWER]  |  <- B6/C6 North FLOWER: 4 POLLEN retrievable from bottom (G418.B)
+    +--------+--------+--------+
+  5 | [LOAD] |   B5   |   C5   |  <- A5 Red LOADING ZONE (0..11" X): Phase 4 Strafe Park (+5)
+    +--------+--------+--------+
+  4 |   A4   |   B4   | [CELL] |  <- C4 Red Far CELL (Tags 30-33 -> Learned IDs 5..8, starts DOWN)
+    +--------+--------+--------+
+  3 |[FLOWER]|   B3   | [CELL] |  <- C3 Red Audience CELL (Tags 34-37 -> Learned IDs 1..4, starts UP w/ 3 NECTAR)
+    +--------+--------+--------+
+  2 | [BOT]  |   B2   |   C2   |  <- A2 South half: Start touching wall, clear of A2/A3 Flower (G304.D)
+    +--------+--------+--------+
+  1 |[GARDEN]|   B1   |   C1   |  <- A1 Red GARDEN (0..23" X, 0..2" Y): 4 staged POLLEN
+    +--------+--------+--------+---
+       Audience Wall (Y = 0")        Cols A (0-24"), B (24-48"), C (48-72")
+```
+
+---
+
+## Architecture & Real MathWorks Simulink Connection
+
+- **Strict Sense &rarr; Compute &rarr; Actuate Loop (`50 Hz`):** `BumbleBotHardware` (HAL, using `LynxModule.BulkCachingMode.MANUAL`) samples sensors once per tick into `ExtU`, `BumbleBotSimulinkTeleop` computes pure `ExtY` commands (mecanum mixing, discrete flywheel PI+FF velocity control, latched `0.22 s` feeder interlock), `BumbleBotHardware` applies outputs, and `FixedStepPacer` maintains `Ts = 0.02 s`.
+- **Two Real Simulink-to-FTC Workflows:** MathWorks does not ship a dedicated FTC Control Hub target (the *Simulink Support Package for Android Devices* creates standalone Android apps). Teams either **(A)** export Embedded Coder C/C++ (`ert.tlc`, `Ts = 0.02 s`) &rarr; compile via Android NDK/CMake &rarr; call via JNI inside `step(ExtU, ExtY)`, or **(B)** tune offline in Simulink and port the discrete equations into this hardware-free Java contract.
+- **Competition Rules (`R701.C`, `R704.D`, `G305`):**
+  - **6 DC Motors** require **1 REV Control Hub + 1 REV Expansion Hub** (`R701.C`, `R503`).
+  - **Never enable Simulink External Mode** over Wi-Fi during matches (`R704.D` prohibits external Wi-Fi streaming).
+  - Always verify the **30-second AUTO timer** is enabled on the Driver Station (`G305`).
+
+---
+
+## Two-Gamepad Interface (`VirtualGamepad`)
+
+| Controller | Input | Function |
 | :--- | :--- | :--- |
-| **Drivetrain** | 4-motor Mecanum (`fl_drive`, `fr_drive`, `bl_drive`, `br_drive`) + Control Hub `imu` | Holonomic positioning + chassis rotation to aim the fixed shooter |
-| **Intake** | Front ground roller (`pollen_intake`) | Sweeps 4 staged POLLEN from the Red GARDEN and pulls POLLEN from the bottom Retrieval Opening of a FLOWER |
-| **Fixed Shooter** | Fixed-hood encoder flywheel (`hive_shooter`) + feeder servo (`pollen_feeder`) | Launches POLLEN into the upward-facing Red HIVE CELL; Simulink interlock blocks feeding until flywheel reaches target speed |
-| **Vision** | **DFRobot Gravity: HUSKYLENS (`SEN0305`)** over I2C (`huskylens`) | `TAG_RECOGNITION` on `320×240` image: centers on the 4-tag CELL cluster and interpolates shooter power from apparent `3.25"` tag width |
+| **GP1 (Driver)** | `left_stick_y` / `left_stick_x` | Forward (`-1.0`) / Reverse (`+1.0`) and Strafe Left (`-1.0`) / Right (`+1.0`) |
+| **GP1 (Driver)** | `right_stick_x` / `left_bumper` | Rotate CCW (`-1.0`) / CW (`+1.0`); hold `left_bumper` for 50% precision drive |
+| **GP2 (Operator)** | `right_bumper` / `left_bumper` | Ground intake Inward / Outward (clear jam or stay `<= 4` elements per `G407`) |
+| **GP2 (Operator)** | `right_trigger` / `a` | Continuous shooter flywheel speed (`0.0–1.0`); press `a` to fire a latched `0.22 s` shot |
 
 ---
 
-## Two-Gamepad Simulink Interface
+## Start-Here Reading Order
 
-Both `BumbleBotTeleop` (human drivers) and `BumbleBotRedTwoTipAuto` (autonomous virtual drivers) control the robot exclusively through these two gamepads:
+All source files live in [`TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/):
 
-### Gamepad 1 — Driver (Mecanum Chassis)
-| Input | Function |
-| :--- | :--- |
-| `left_stick_y` | Forward / Reverse (`-1.0` = full forward, `+1.0` = full reverse, standard FTC sign) |
-| `left_stick_x` | Strafe Left (`-1.0`) / Strafe Right (`+1.0`) |
-| `right_stick_x` | Rotate Counter-Clockwise (`-1.0`) / Rotate Clockwise (`+1.0`) |
-| `left_bumper` | Precision 50% speed mode (used during HuskyLens visual alignment) |
-
-### Gamepad 2 — Operator (Intake & Fixed Shooter)
-| Input | Function |
-| :--- | :--- |
-| `right_bumper` | Run ground intake **inward** (collect POLLEN) |
-| `left_bumper` | Run ground intake **outward** (clear jam / stay `<= 4` elements per Rule **G407**) |
-| `right_trigger` | Continuous shooter flywheel speed setpoint (`0.0` = off to `1.0` = max RPM) |
-| `a` | Push 1 POLLEN into the flywheel (Simulink interlock waits until `isShooterAtSpeed()`) |
-
----
-
-## How HuskyLens Positions `BumbleBot` & Sets Shooter Power
-
-Per the [BIOBUZZ Competition Manual](manuals/BIOBUZZ_Competition_Manual_TU13.pdf) (Section 9.9, Figures 9-15 to 9-17), each HIVE CELL has a **4-tag `36h11` AprilTag cluster** (`3.25 in.` squares) on its bottom face.
-
-Unlike a USB webcam running `VisionPortal`, the **HuskyLens (`SEN0305`)** reports **Learned IDs (`1, 2, 3, ...`)** in the order tags are trained with its physical Learn button:
-
-- **Learned IDs `1..4`** → Trained on **Red Audience CELL (`Tile C3`, official AprilTags `34, 35, 36, 37`)** — starts the match tilted **UPWARD** holding **3 staged Red NECTAR**.
-- **Learned IDs `5..8`** → Trained on **Red Far CELL (`Tile C4`, official AprilTags `30, 31, 32, 33`)** — starts tilted **DOWNWARD**, then swings **UPWARD** after HIVE Tip #1.
-
-On each `320×240` frame:
-1. **Aiming (`right_stick_x`):** Averages `block.x` across visible tags in the target cluster and turns until `clusterCenterX ≈ 160 px`.
-2. **Ranging (`left_stick_y`):** Compares average `block.width` (in pixels) against `30 px` (`~42 in.` sweet spot) and drives forward or backward to settle in range.
-3. **Shooter Power (`right_trigger`):** Interpolates flywheel power (`0.62` close to `0.88` far) directly from apparent tag pixel width.
-
----
-
-## Red 2-Tip + Park Autonomous Sequence (48 Points)
-
-1. **LEAVE + HIVE Tip #1 (`+3` LEAVE, `+20` TIP):** Starts legally in `Tile A2` against the Red wall with **4 pre-loaded POLLEN** (**G304**). Drives to `B2`, locks HuskyLens onto **Red Audience CELL (`C3`, Tags `34–37`)**, launches 4 preloads onto the 3 staged Red NECTAR to tip the HIVE, and waits `0.70 s` for the damper to settle (Section `10.5.1`).
-2. **Garden Sweep → First 4 POLLEN into `C4`:** Turns to `Tile A1` (**Red GARDEN**), sweeps the 4 staged POLLEN (`<= 4` controlled per **G407**), drives to `Tile B4` (staying on Red side `A–C` per **G402** and clear of falling elements under the HIVE per **G409**), locks HuskyLens onto the newly upward **Red Far CELL (`C4`, Tags `30–33`)**, and launches all 4 POLLEN.
-3. **North Flower Retrieval → HIVE Tip #2 (`+20` TIP):** Pulls 3 more POLLEN from the bottom Retrieval Opening of the `B6/C6` **Red FLOWER** (legal in AUTO per Section `9.7`; **G410** only restricts placing NECTAR into the top of a FLOWER before `1:00`), backs up to `B5`, re-locks HuskyLens on `C4`, and fires to complete **HIVE Tip #2**.
-4. **Loading Zone Park & Freeze (`+5` PARK, Rule `G403`):** Backs straight into `Tile A5` (**Red LOADING ZONE**) and calls `simulink.stopAll()` before `29.3 s` so the robot is completely motionless throughout the 8-second AUTO-to-TELEOP transition (**G403**).
-
----
-
-## Recommended Reading Order
-
-All source files live in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/`:
-
-1. [`VirtualGamepad.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/VirtualGamepad.java) — The shared virtual controller data structure.
-2. [`BumbleBotSimulinkTeleop.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/BumbleBotSimulinkTeleop.java) — Fictional wrapper for the Simulink-generated TeleOp step function (`step(driverPad, operatorPad)`).
-3. [`BumbleBotTeleop.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/BumbleBotTeleop.java) — 50-line human TeleOp showing how physical `gamepad1`/`gamepad2` feed `simulink.step(...)`.
-4. [`HuskyLensHiveTracker.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/HuskyLensHiveTracker.java) — HuskyLens `TAG_RECOGNITION` aiming, distance ranging, and shooter-power interpolation.
-5. [`BumbleBotRedTwoTipAuto.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/BumbleBotRedTwoTipAuto.java) — Complete Red Alliance **2-Tip + Park** Autonomous OpMode.
+1. [`BumbleBotTeleop.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/BumbleBotTeleop.java) — ~65-line human TeleOp: see the `50 Hz` `ExtU`/`ExtY` loop in 60 seconds.
+2. [`BumbleBotSimpleAuto.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/BumbleBotSimpleAuto.java) — ~47-line 1-Tip starter Auto (`+23 pts`) using the exact same controller.
+3. [`VirtualGamepad.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/VirtualGamepad.java) — 7 fields representing 8 active GP1/GP2 channels & FTC sign helper.
+4. [`BumbleBotSimulinkTeleop.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/BumbleBotSimulinkTeleop.java) — Pure, hardware-free Simulink `initialize()` / `step(u, y)` / `terminate()` controller.
+5. [`FixedStepPacer.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/FixedStepPacer.java) & [`BumbleBotHardware.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/BumbleBotHardware.java) — `20 ms` pacer & REV Hub bulk-cached HAL.
+6. [`HuskyLensHiveTracker.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/HuskyLensHiveTracker.java) — Throttled (`33 ms`) I2C AprilTag cluster tracker (`1..4` = `C3`, `5..8` = `C4`).
+7. [`BumbleBotAutoDriver.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/BumbleBotAutoDriver.java) & [`BumbleBotRedTwoTipAuto.java`](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/BumbleBotRedTwoTipAuto.java) — Reusable Auto driver + full 48-point Red 2-Tip + Strafe Park script.
